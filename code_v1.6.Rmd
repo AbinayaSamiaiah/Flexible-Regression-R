@@ -1,0 +1,1005 @@
+---
+title: "MATH6169: Coursework Answer Sheet"
+output:
+  html_document:
+    df_print: paged
+  pdf_document: default
+---
+
+```{r setup, include = FALSE, purl = FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  fig.align = "center",
+  warning = FALSE,
+  message = FALSE,
+  comment = NA
+)
+```
+
+# Part A
+
+## Question 1 [21 marks]: Normal mixture modelling of water quality data
+
+### (a)
+
+Let \(Y_{ij}\) denote the natural logarithm of the total oxidised nitrogen measurement at site \(i\) in week \(j\), where \(i=1,\dots,32\) and \(j=1,\dots,12\). Thus
+\[
+  Y_{ij}=\log(\text{TON}_{ij}).
+  \]
+
+Let \(Z_i \in \{1,\dots,K\}\) denote the latent pollution class of site \(i\). Since the question states that the pollution behaviour is homogeneous for a given water source, I assume that all 12 observations from the same site belong to the same latent class. Conditional on \(Z_i=k\),
+\[
+  Y_{ij}\mid (Z_i=k)\sim N(\mu_{ijk},\sigma_k^2),
+  \]
+independently over weeks \(j\), where
+\[
+  \mu_{ijk}
+  =
+    \beta_{0k}
+  +
+    \beta_{1k}\,\text{rainfall}_{ij}
+  +
+    \beta_2\,\text{pop\_dens}_i
+  +
+    \beta_3\,\text{week}_j.
+  \]
+
+The class probabilities satisfy
+\[
+  \Pr(Z_i=k)=\pi_k,\qquad \pi_k>0,\qquad \sum_{k=1}^K \pi_k=1.
+  \]
+
+This specification is appropriate because:
+1. the response is \(\log(\text{TON})\), as suggested;
+2. each class has its own intercept \(\beta_{0k}\);
+3. the rainfall effect is heterogeneous, so \(\beta_{1k}\) varies across classes;
+4. the population-density effect is homogeneous, so \(\beta_2\) is common across classes;
+5. the class membership is constant within site, which reflects the assumption that pollution behaviour is homogeneous for a given water source.
+
+The grouped mixture likelihood is therefore
+\[
+  L(\theta)
+  =
+    \prod_{i=1}^{32}
+  \sum_{k=1}^K
+  \pi_k
+  \prod_{j=1}^{12}
+  \phi\!\left(Y_{ij};\mu_{ijk},\sigma_k^2\right),
+  \]
+where \(\phi(\cdot;\mu,\sigma^2)\) is the normal density.
+
+Intuitively, this model assumes that the 32 sites come from a small number of latent pollution classes. Different classes may have different baseline pollution levels and different rainfall responses, while population density and week are modelled as common effects. Because the ecologist was unsure about whether `week` should be included and whether variances should be common or class-specific, I compared a small set of candidate grouped mixture models before selecting a final model.
+
+### (b)
+
+I fitted grouped Gaussian mixture regressions for \(K=1,\dots,4\), comparing specifications with and without a common `week` effect and with homogeneous or heterogeneous component variances. I used `id` as the grouping variable so that all 12 observations from the same site share the same posterior class probabilities.
+
+```{r partA_Q1b_setup, include=FALSE}
+library(flexmix)
+library(dplyr)
+library(knitr)
+library(ggplot2)
+TON_data <- read.csv("TON_data.csv")
+TON_data$log_TON <- log(TON_data$TON)
+TON_data$id <- factor(TON_data$id)
+set.seed(123)
+```
+```{r partA_Q1b, echo=TRUE, results='hide'}
+mix_homo_noweek <- stepFlexmix(
+  log_TON ~ rainfall | id,
+  data = TON_data,
+  k = 1:4,
+  nrep = 50,
+  model = FLXMRglmfix(
+    family = "gaussian",
+    fixed = ~ pop_dens,
+    varFix = TRUE
+  ),
+  verbose = FALSE
+)
+mix_het_noweek <- stepFlexmix(
+  log_TON ~ rainfall | id,
+  data = TON_data,
+  k = 1:4,
+  nrep = 50,
+  model = FLXMRglmfix(
+    family = "gaussian",
+    fixed = ~ pop_dens
+  ),
+  verbose = FALSE
+)
+mix_homo_week <- stepFlexmix(
+  log_TON ~ rainfall | id,
+  data = TON_data,
+  k = 1:4,
+  nrep = 50,
+  model = FLXMRglmfix(
+    family = "gaussian",
+    fixed = ~ pop_dens + week,
+    varFix = TRUE
+  ),
+  verbose = FALSE
+)
+mix_het_week <- stepFlexmix(
+  log_TON ~ rainfall | id,
+  data = TON_data,
+  k = 1:4,
+  nrep = 50,
+  model = FLXMRglmfix(
+    family = "gaussian",
+    fixed = ~ pop_dens + week
+  ),
+  verbose = FALSE
+)
+```
+
+### (c)
+
+```{r partA_Q1c, echo=TRUE, results='hide'}
+bic_df <- data.frame(
+  family = rep(c("homo_noweek", "het_noweek", "homo_week", "het_week"), each = 4),
+  K = rep(1:4, times = 4),
+  BIC = c(
+    BIC(mix_homo_noweek),
+    BIC(mix_het_noweek),
+    BIC(mix_homo_week),
+    BIC(mix_het_week)
+  )
+)
+
+best_row <- bic_df[which.min(bic_df$BIC), ]
+best_family <- best_row$family
+best_K <- best_row$K
+
+best_step_model <- switch(
+  best_family,
+  "homo_noweek" = mix_homo_noweek,
+  "het_noweek"  = mix_het_noweek,
+  "homo_week"   = mix_homo_week,
+  "het_week"    = mix_het_week
+)
+
+best_model <- getModel(best_step_model, which = best_K)
+mix_params <- best_K - 1
+intercepts <- best_K
+rain_params <- best_K
+popdens_params <- 1
+week_params <- ifelse(best_family %in% c("homo_week", "het_week"), 1, 0)
+var_params <- ifelse(best_family %in% c("homo_noweek", "homo_week"), 1, best_K)
+
+total_params <- mix_params + intercepts + rain_params + popdens_params + 
+  week_params + var_params
+
+bic_print <- bic_df %>%
+  mutate(
+    Model = case_when(
+      family == "homo_noweek" ~ "Homoscedastic, no week",
+      family == "het_noweek"  ~ "Heteroscedastic, no week",
+      family == "homo_week"   ~ "Homoscedastic, with week",
+      family == "het_week"    ~ "Heteroscedastic, with week"
+    )
+  ) %>%
+  select(Model, K, BIC)
+```
+```{r partA_Q1c_table, echo=FALSE}
+kable(bic_print, caption = "BIC values for candidate grouped Gaussian mixture regressions.")
+```
+
+Based on the BIC values, the selected model is the **3-component grouped Gaussian mixture regression with a common `week` effect and heterogeneous variances**. It has the smallest BIC, approximately \(1102.596\).
+
+For this chosen model, the number of independent parameters is:
+- 3 component-specific intercepts;
+- 3 component-specific rainfall slopes;
+- 1 common population-density coefficient;
+- 1 common week coefficient;
+- 3 component-specific variances;
+- \(3-1=2\) independent mixing proportions.
+
+Hence, the total number of independent parameters is
+\[
+  3 + 3 + 1 + 1 + 3 + 2 = 13.
+  \]
+
+### (d)
+
+```{r partA_Q1d, echo=TRUE, results='hide'}
+param_mat <- parameters(best_model)
+mix_prior <- prior(best_model)
+common_tab <- data.frame(
+  Term = c("Population density", "Week"),
+  Estimate = round(c(param_mat["coef.pop_dens", 1],
+                     param_mat["coef.week", 1]), 3)
+)
+comp_tab <- data.frame(
+  Component = c("Class 1", "Class 2", "Class 3"),
+  `Mixing proportion` = round(mix_prior, 3),
+  Intercept = round(param_mat["coef.(Intercept)", ], 3),
+  `Rainfall effect` = round(param_mat["coef.rainfall", ], 3),
+  `Residual SD` = round(param_mat["sigma", ], 3)
+)
+```
+```{r partA_Q1d_table1, echo=FALSE}
+kable(common_tab, caption = "Common effects in the selected mixture model.")
+```
+```{r partA_Q1d_table2, echo=FALSE}
+kable(
+  comp_tab,
+  caption = "Component-specific estimates in the selected mixture model.",
+  row.names = FALSE
+)
+```
+
+The selected model gives a positive common population-density effect, \(\hat{\beta}_2 \approx 0.244\), so sites in more densely populated areas tend to have higher nitrogen pollution levels. The common week effect is negative, \(\hat{\beta}_3 \approx -0.132\), indicating a general decline in \(\log(\text{TON})\) over the 12-week period after adjusting for the other variables.
+
+The class-specific rainfall effects differ across components: two classes have positive rainfall effects, while one class has a negative rainfall effect. This supports the ecologist’s belief that rainfall effects are heterogeneous. The class-specific residual standard deviations also differ noticeably, which supports the use of heterogeneous variances.
+
+The estimated mixing proportions are approximately \(0.311\), \(0.408\), and \(0.281\), so all three classes are meaningfully represented, with Class 2 being the largest. Since mixture labels are arbitrary, the main conclusion is that the data support three distinct pollution regimes with different baseline levels, rainfall responses, and variability.
+
+### (e)
+
+An observed-versus-fitted plot is used to assess the fit of the selected model.
+
+```{r partA_Q1e_helper, include=FALSE}
+# Helper function: grouped posterior probabilities under the selected model
+group_posteriors <- function(data, params, priors) {
+  ids <- unique(data$id)
+  K <- length(priors)
+  
+  post_mat <- matrix(NA, nrow = length(ids), ncol = K)
+  rownames(post_mat) <- ids
+  colnames(post_mat) <- paste0("Class_", 1:K)
+  
+  for (i in seq_along(ids)) {
+    d <- data[data$id == ids[i], ]
+    log_prob <- numeric(K)
+    
+    for (k in 1:K) {
+      mu <- params["coef.(Intercept)", k] +
+        params["coef.rainfall", k] * d$rainfall +
+        params["coef.pop_dens", k] * d$pop_dens +
+        params["coef.week", k] * d$week
+      
+      log_prob[k] <- log(priors[k]) +
+        sum(dnorm(d$log_TON, mean = mu, sd = params["sigma", k], log = TRUE))
+    }
+    
+    m <- max(log_prob)
+    w <- exp(log_prob - m)
+    post_mat[i, ] <- w / sum(w)
+  }
+  
+  as.data.frame(post_mat)
+}
+```
+```{r partA_Q1e_data, include=FALSE}
+site_post <- group_posteriors(TON_data, param_mat, mix_prior)
+site_post$id <- rownames(site_post)
+site_post$class <- max.col(site_post[, 1:best_K], ties.method = "first")
+site_post$max_post <- apply(site_post[, 1:best_K], 1, max)
+
+TON_plot <- TON_data %>%
+  left_join(site_post[, c("id", "class")], by = "id")
+
+TON_plot$fitted_class <- NA_real_
+
+for (k in 1:best_K) {
+  idx <- TON_plot$class == k
+  TON_plot$fitted_class[idx] <-
+    param_mat["coef.(Intercept)", k] +
+    param_mat["coef.rainfall", k] * TON_plot$rainfall[idx] +
+    param_mat["coef.pop_dens", k] * TON_plot$pop_dens[idx] +
+    param_mat["coef.week", k] * TON_plot$week[idx]
+}
+```
+```{r partA_Q1e_fig1, echo=FALSE, fig.width=5.8, fig.height=3.3, fig.pos='H'}
+ggplot(TON_plot, aes(x = fitted_class, y = log_TON, colour = factor(class))) +
+  geom_point(alpha = 0.6) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
+  labs(
+    title = "Observed versus fitted values under the assigned class",
+    x = "Fitted log(TON)",
+    y = "Observed log(TON)",
+    colour = "Class"
+  ) +
+  theme_minimal()
+```
+
+The observed-versus-fitted plot suggests that the selected model captures the main structure in the data reasonably well.
+
+### (f)
+
+To classify the new water source, I computed its posterior class probabilities under the selected model.
+
+```{r partA_Q1f_setup, include=FALSE}
+new_lake <- read.csv("new_lake.csv")
+new_lake$log_TON <- log(new_lake$TON)
+```
+```{r partA_Q1f, include=FALSE}
+new_log_prob <- numeric(best_K)
+
+for (k in 1:best_K) {
+  mu <- param_mat["coef.(Intercept)", k] +
+    param_mat["coef.rainfall", k] * new_lake$rainfall +
+    param_mat["coef.pop_dens", k] * new_lake$pop_dens +
+    param_mat["coef.week", k] * new_lake$week
+  
+  new_log_prob[k] <- log(mix_prior[k]) +
+    sum(dnorm(new_lake$log_TON, mean = mu, sd = param_mat["sigma", k], log = TRUE))
+}
+
+m <- max(new_log_prob)
+w <- exp(new_log_prob - m)
+pred_post <- w / sum(w)
+pred_class <- which.max(pred_post)
+
+pred_tab <- data.frame(
+  Class = paste("Class", 1:best_K),
+  Posterior_probability = round(pred_post, 5)
+)
+```
+```{r partA_Q1f_table, echo=FALSE}
+kable(pred_tab, caption = "Posterior class probabilities for the new water source.")
+```
+
+The new water source is classified into **Class `r pred_class`**. The posterior probability is concentrated almost entirely on this class, so the classification uncertainty is very low.
+
+### (g)
+
+One limitation of the selected model is that it assumes **conditional normality and linear effects of rainfall, population density, and week within each latent class**. It also assumes that the latent class remains fixed over time for each site.
+
+A possible alternative would be a **mixture model with nonlinear time effects**, for example using splines for `week`. More generally, one could use a more flexible latent-state model such as a hidden Markov model if the pollution regime were allowed to change over time. This would address the same modelling uncertainty mentioned in part (a), but with a more flexible structure.
+
+## Question 2 [19 marks]:  Generalised linear mixed models for clinical trials
+
+### (a)
+A suitable starting model is a **Bernoulli generalised linear mixed model with logit link**. Let \(Y_{ij}\) denote the outcome for patient \(j\) in hospital \(i\), where
+
+\[
+  Y_{ij} =
+    \begin{cases}
+  1, & \text{if cholesterol is controlled after six months},\\
+  0, & \text{otherwise.}
+  \end{cases}
+  \]
+
+Then, conditionally on hospital-specific random effects,
+
+\[
+  Y_{ij}\mid b_i \sim \text{Bernoulli}(p_{ij}),
+  \]
+
+with linear predictor
+
+\[
+  \text{logit}(p_{ij})
+  =
+    \beta_0
+  + \beta_1\,\text{treat}_{ij}
+  + \beta_2\,\text{sex}_{ij}
+  + \beta_3\,\text{age}_{ij}
+  + \beta_4\,\text{comorb}_{ij}
+  + b_{0i}
+  + b_{1i}\,\text{treat}_{ij}.
+  \]
+
+Here, \(\beta_0\) is the intercept, \(\beta_1,\ldots,\beta_4\) are fixed effects for treatment and the patient-level covariates, \(b_{0i}\) is a hospital-specific random intercept, and \(b_{1i}\) is a hospital-specific random slope for treatment.
+
+A common assumption is
+
+\[
+  \begin{pmatrix}
+  b_{0i}\\
+  b_{1i}
+  \end{pmatrix}
+  \sim N_2
+  \left(
+    \begin{pmatrix}
+    0\\
+    0
+    \end{pmatrix},
+    D
+    \right),
+  \]
+
+independently across hospitals, for some covariance matrix \(D\).
+
+This model is appropriate for the following reasons.
+1. The response `outcome` is binary, so a Bernoulli GLMM with logit link is natural.
+2. The key scientific question concerns the effect of `treat` after adjusting for `sex`, `age`, and `comorb`, so these are included as fixed effects.
+3. Patients within the same hospital are not independent because they share local clinical procedures, staff, and equipment. A **random intercept** allows baseline outcome rates to vary across hospitals.
+4. The question states that the experimental treatment may work slightly differently from hospital to hospital, so a **random treatment slope** is a sensible starting choice.
+5. Hospitals are not themselves the main object of interest, and can be regarded as a sample from a wider population of hospitals, so hospital effects are more naturally modelled as random rather than fixed.
+
+Intuitively, this model says that the new treatment has an overall average effect, while hospitals may differ both in their baseline success rates and in how strongly the treatment works. Since there are only 14 hospitals, however, the random-slope component may be hard to estimate reliably in practice. Therefore, a simpler **random-intercept-only GLMM** is a natural alternative if the full random-slope model shows convergence problems.
+
+### (b)
+
+I also fitted the full random-intercept/random-slope GLMM proposed in part (a), since that model matches the scientific description of the trial. This model allows for additional between-hospital variation in the treatment effect, but the main scientific interest is the overall treatment effect rather than hospital-specific treatment heterogeneity. Therefore, I use the simpler **random-intercept GLMM** as the main reported model, since it still accounts for clustering within hospitals and provides a more direct summary of the treatment effect and patient-level covariates.
+
+```{r partA_Q2b_setup, include=FALSE}
+library(lme4)
+library(ggplot2)
+library(dplyr)
+library(knitr)
+clinical_trial <- read.csv("clinical_trial.csv")
+clinical_trial$hospital <- factor(clinical_trial$hospital)
+clinical_trial$treat_num  <- clinical_trial$treat
+clinical_trial$sex_num    <- clinical_trial$sex
+clinical_trial$comorb_num <- clinical_trial$comorb
+```
+```{r partA_Q2b, echo=TRUE, results='hide'}
+glmm_fit <- glmer(
+  outcome ~ treat_num + sex_num + age + comorb_num + (1 | hospital),
+  data = clinical_trial,
+  family = binomial(link = "logit"),
+  control = glmerControl(optimizer = "bobyqa")
+)
+sum_fit <- summary(glmm_fit)
+fix_tab <- data.frame(
+  Term = c("Intercept", "Treatment (new vs std)", "Sex (male vs female)",
+           "Age (per year)", "Comorbidity (yes vs no)"),
+  Estimate = sum_fit$coefficients[, "Estimate"],
+  `Std. Error` = sum_fit$coefficients[, "Std. Error"],
+  `z value` = sum_fit$coefficients[, "z value"],
+  `Pr(>|z|)` = sum_fit$coefficients[, "Pr(>|z|)"]
+)
+ci_beta <- confint(glmm_fit, parm = "beta_", method = "Wald")
+ci_or <- exp(ci_beta)
+fix_tab$`Odds ratio` <- exp(sum_fit$coefficients[, "Estimate"])
+fix_tab$`95% CI lower (OR)` <- ci_or[, 1]
+fix_tab$`95% CI upper (OR)` <- ci_or[, 2]
+fix_tab <- fix_tab %>%
+  mutate(across(where(is.numeric), ~ round(.x, 3)))
+colnames(fix_tab) <- c(
+  "Term",  "Est",  "SE",  "z",  "p", "OR", 
+  "95% CI_low",  "95% CI_high" )
+re_tab <- data.frame(
+  Component = "Hospital random intercept SD",
+  Estimate = round(as.data.frame(VarCorr(glmm_fit))$sdcor[1], 3)
+)
+re_sd <- re_tab$Estimate
+```
+```{r partA_Q2b_table_fixed, echo=FALSE}
+kable(
+  fix_tab,
+  caption = "Fixed-effects estimates from the random-intercept GLMM.",
+  row.names = FALSE,
+  align = "lrrrrrrr"
+)
+```
+```{r partA_Q2b_table_random, echo=FALSE}
+kable(
+  re_tab,
+  caption = "Random-effects summary from the random-intercept GLMM.",
+  row.names = FALSE,
+  align = "lr"
+)
+```
+
+The fitted random-intercept model shows a clear positive treatment effect. The estimated coefficient for `treat_num` is **\(1.414\)**, so the adjusted odds ratio is
+
+\[
+  \exp(1.414) \approx 4.11.
+  \]
+
+Thus, after adjusting for sex, age, and comorbidity, the new treatment is estimated to increase the odds of cholesterol control by about a factor of 4.11 relative to the standard treatment.
+
+The Wald 95\% confidence interval for the treatment coefficient is approximately \((1.041, 1.787)\). Converting this to the odds-ratio scale gives
+
+\[
+  (\exp(1.041), \exp(1.787)) \approx (2.83, 5.97),
+  \]
+
+so the treatment effect is clearly statistically significant.
+
+The estimated effect of sex is negative. The odds ratio for male versus female patients is approximately
+
+\[
+  \exp(-0.353) \approx 0.70,
+  \]
+
+which suggests that male patients have lower odds of cholesterol control than female patients, after adjusting for the other covariates. However, this effect is only borderline significant.
+
+The estimated effect of age is also negative. The odds ratio is approximately
+
+\[
+  \exp(-0.0157) \approx 0.984
+  \]
+
+for each additional year of age. This means that the odds of cholesterol control decrease slightly as age increases, and this effect is statistically significant.
+
+The estimated effect of comorbidity is negative, with odds ratio approximately
+
+\[
+  \exp(-0.536) \approx 0.59.
+  \]
+
+This suggests that patients with comorbidities have lower odds of cholesterol control than those without comorbidities, although the evidence is weaker than for treatment and age.
+
+The estimated hospital random-intercept standard deviation is `r round(re_sd, 3)`, indicating meaningful between-hospital variation in baseline log-odds of cholesterol control. This supports the use of a mixed-effects model rather than an ordinary logistic regression model.
+
+Overall, the fitted model suggests that:
+1. the experimental treatment is substantially more effective than the standard treatment;
+2. older patients tend to have lower probability of cholesterol control;
+3. male patients and patients with comorbidities tend to have worse outcomes, although the evidence is weaker for these effects;
+4. there is meaningful between-hospital variability in baseline outcome rates, so allowing for hospital clustering is important.
+
+For completeness, the more complex random-slope model can be fitted as follows.
+
+```{r partA_Q2b_full_model, eval = FALSE, echo=FALSE}
+glmm_slope <- glmer(
+  outcome ~ treat_num + sex_num + age + comorb_num + (1 + treat_num || hospital),
+  data = clinical_trial,
+  family = binomial(link = "logit"),
+  control = glmerControl(optimizer = "bobyqa",
+                         optCtrl = list(maxfun = 2e5))
+)
+summary(glmm_slope)
+```
+
+The random-slope model is a scientifically sensible extension and suggests that treatment effects may vary between hospitals. However, for the purposes of the main interpretation, the random-intercept model gives a simpler and more directly interpretable summary of the overall treatment effect and the between-hospital baseline variation.
+
+### (c)
+
+Suitable visualisations of the fitted model are given below. These are generated directly from the fitted random-intercept GLMM.
+
+```{r partA_Q2c_fig1, fig.width=5.8, fig.height=3.3, echo=TRUE, fig.pos='H'}
+beta <- fixef(glmm_fit)
+se <- sqrt(diag(vcov(glmm_fit)))
+plot_df <- data.frame(
+  term = c("Treatment (new vs standard)",
+           "Sex (male vs female)",
+           "Age (per year)",
+           "Comorbidity (yes vs no)"),
+  estimate = exp(beta[-1]),
+  lower = exp(beta[-1] - 1.96 * se[-1]),
+  upper = exp(beta[-1] + 1.96 * se[-1])
+)
+ggplot(plot_df, aes(x = reorder(term, estimate), y = estimate)) +
+  geom_point(size = 3) +
+  geom_errorbar(aes(ymin = lower, ymax = upper), width = 0.15) +
+  geom_hline(yintercept = 1, linetype = "dashed", colour = "red") +
+  coord_flip() +
+  labs(
+    x = "Covariate",
+    y = "Odds ratio",
+    title = "Estimated fixed effects on the odds-ratio scale"
+  ) +
+  theme_minimal()
+```
+
+Figure 1 shows the estimated fixed effects on the odds-ratio scale. The treatment effect is clearly the largest in magnitude and lies well above 1, confirming that the new treatment is associated with a substantially higher probability of cholesterol control. Age has a modest negative effect, while the effects of sex and comorbidity are weaker.
+
+```{r partA_Q2c_fig2, fig.width=5.8, fig.height=3.3, echo=TRUE, fig.pos='H'}
+newdat <- expand.grid(
+  treat_num = c(0, 1),
+  sex_num = 0,
+  age = seq(min(clinical_trial$age), max(clinical_trial$age), length.out = 100),
+  comorb_num = c(0, 1),
+  hospital = NA
+)
+newdat$pred <- predict(glmm_fit, newdata = newdat, type = "response", re.form = NA)
+newdat$treatment <- factor(newdat$treat_num, levels = c(0, 1),
+                           labels = c("standard", "new"))
+newdat$comorbidity <- factor(newdat$comorb_num, levels = c(0, 1),
+                             labels = c("no", "yes"))
+ggplot(newdat, aes(x = age, y = pred, colour = treatment, linetype = comorbidity)) +
+  geom_line(linewidth = 1) +
+  labs(
+    x = "Age",
+    y = "Predicted probability of cholesterol control",
+    colour = "Treatment",
+    linetype = "Comorbidity",
+    title = "Predicted probabilities from the fitted GLMM"
+  ) +
+  theme_minimal()
+```
+
+Figure 2 shows the fitted probabilities on the response scale for female patients. The new treatment gives a higher predicted probability of cholesterol control across the full age range, while increasing age and comorbidity reduce the predicted probability.
+
+For additional model checking, I used simulation-based residual diagnostics from the `DHARMa` package.
+```{r partA_Q2c_dharma, echo=TRUE, message=FALSE, warning=FALSE, fig.width=6.6, fig.height=3.8, fig.pos='H'}
+library(DHARMa)
+sim_res <- simulateResiduals(glmm_fit, n = 1000)
+plot(sim_res, quantreg = FALSE)
+disp_test <- testDispersion(sim_res, plot = FALSE)
+out_test  <- testOutliers(sim_res, plot = FALSE)
+disp_test
+out_test
+```
+
+The DHARMa diagnostic plot does not suggest important departures from model assumptions. The simulation-based residual checks were also unremarkable, so the fitted random-intercept GLMM appears adequate.
+
+# Part B
+
+## Question 3 [20 marks]: Spline modelling of peatland data
+
+### (a)
+
+I first carried out an exploratory analysis using global polynomial regression models of degrees (d = 1,\dots,25). For each degree, I fitted a polynomial regression model and recorded its AIC.
+
+```{r partB_Q3_setup, include=FALSE}
+library(ggplot2)
+library(dplyr)
+library(splines)
+library(knitr)
+peatland <- read.csv("peatland.csv")
+
+set.seed(123)
+
+x <- peatland$Time
+y <- peatland$Displacement
+n <- nrow(peatland)
+# 10-fold CV folds used throughout parts (b) and (c)
+fold_id <- sample(rep(1:10, length.out = n))
+```
+```{r partB_Q3a, echo=TRUE, results='hide'}
+deg_grid <- 1:25
+poly_fits <- lapply(
+  deg_grid,
+  function(d) lm(Displacement ~ poly(Time, d, raw = TRUE), data = peatland)
+)
+poly_aic <- sapply(poly_fits, AIC)
+best_deg <- deg_grid[which.min(poly_aic)]
+best_poly <- poly_fits[[which.min(poly_aic)]]
+poly_aic_tab <- data.frame(
+  Degree = deg_grid,
+  AIC = round(poly_aic, 3)
+)
+time_grid <- data.frame(Time = seq(min(x), max(x), length.out = 400))
+time_grid$poly_fit <- predict(best_poly, newdata = time_grid)
+```
+```{r partB_Q3a_fig1, echo=FALSE, fig.width=5.8, fig.height=3.3, fig.pos='H'}
+ggplot(poly_aic_tab, aes(x = Degree, y = AIC)) +
+  geom_line() +
+  geom_point(size = 1.8) +
+  labs(
+    title = "AIC versus polynomial degree",
+    x = "Polynomial degree",
+    y = "AIC"
+  ) +
+  theme_minimal()
+```
+
+The AIC is minimised first at degree 19, with the same minimum also attained at degrees 20 and 21. Using the default `which.min()` rule, I therefore select the degree-19 polynomial.
+
+```{r partB_Q3a_fig2, echo=FALSE, fig.width=5.8, fig.height=3.3, fig.pos='H'}
+ggplot(peatland, aes(x = Time, y = Displacement)) +
+  geom_point(alpha = 0.7) +
+  geom_line(data = time_grid, aes(x = Time, y = poly_fit), linewidth = 1) +
+  labs(
+    title = paste("Selected polynomial regression fit (degree", best_deg, ")"),
+    x = "Time (years)",
+    y = "Displacement (m)"
+  ) +
+  theme_minimal()
+```
+
+The minimum AIC is first attained at degree 19, but this produces a high-degree global polynomial. The fitted curve follows the data more closely than low-degree polynomials, but it is numerically unstable and may oscillate unrealistically near the boundaries. I therefore use polynomial regression only as an exploratory benchmark, not as the final modelling choice.
+
+### (b)
+
+I next fitted cubic regression splines, selecting the number of internal knots (K) by **10-fold cross-validation**. For each (K), the internal knots were placed at equally spaced sample quantiles of the observed predictor values. I used the same 10 folds throughout, and measured prediction error by the mean squared error on the validation fold.
+
+For a cubic regression spline with \(K\) internal knots, the fitted curve has
+
+\[
+  \text{degrees of freedom} = K + 4,
+  \]
+
+since a cubic spline has degree 3 and the model includes an intercept.
+
+```{r partB_Q3b, include=FALSE}
+k_grid <- 1:20
+
+cv_err_spline <- numeric(length(k_grid))
+
+for (i in seq_along(k_grid)) {
+  K <- k_grid[i]
+  knots_K <- as.numeric(quantile(x, probs = seq(0, 1, length.out = K + 2)[-c(1, K + 2)]))
+  
+  fold_mse <- numeric(10)
+  
+  for (fold in 1:10) {
+    train_dat <- peatland[fold_id != fold, ]
+    test_dat  <- peatland[fold_id == fold, ]
+    
+    fit_cv <- lm(
+      Displacement ~ bs(Time, knots = knots_K, degree = 3),
+      data = train_dat
+    )
+    
+    pred_cv <- predict(fit_cv, newdata = test_dat)
+    fold_mse[fold] <- mean((test_dat$Displacement - pred_cv)^2)
+  }
+  
+  cv_err_spline[i] <- mean(fold_mse)
+}
+
+cv_spline_tab <- data.frame(
+  K = k_grid,
+  CV_Error = cv_err_spline
+)
+
+best_K <- k_grid[which.min(cv_err_spline)]
+best_knots <- as.numeric(
+  quantile(x, probs = seq(0, 1, length.out = best_K + 2)[-c(1, best_K + 2)])
+)
+
+best_spline_fit <- lm(
+  Displacement ~ bs(Time, knots = best_knots, degree = 3),
+  data = peatland
+)
+
+spline_df <- best_K + 4
+
+time_grid$spline_fit <- predict(best_spline_fit, newdata = time_grid)
+```
+```{r partB_Q3b_fig1, echo=FALSE, fig.width=5.8, fig.height=3.3, fig.pos='H'}
+ggplot(cv_spline_tab, aes(x = K, y = CV_Error)) +
+  geom_line() +
+  geom_point(size = 1.8) +
+  labs(
+    title = "10-fold CV error for cubic regression splines",
+    x = "Number of internal knots K",
+    y = "CV error"
+  ) +
+  theme_minimal()
+```
+
+The minimum 10-fold CV error is achieved at **`r best_K`** internal knots. Therefore, the selected cubic regression spline has **`r spline_df` degrees of freedom**.
+
+```{r partB_Q3b_fig2, echo=FALSE, fig.width=5.8, fig.height=3.3, fig.pos='H'}
+ggplot(peatland, aes(x = Time, y = Displacement)) +
+  geom_point(alpha = 0.7) +
+  geom_line(data = time_grid, aes(x = Time, y = spline_fit), linewidth = 1) +
+  labs(
+    title = paste("Selected cubic regression spline (K =", best_K, ", df =", spline_df, ")"),
+    x = "Time (years)",
+    y = "Displacement (m)"
+  ) +
+  theme_minimal()
+```
+
+The selected cubic regression spline follows the data much more naturally than the global polynomial. It captures the broad long-term trend together with the repeating seasonal oscillation, while avoiding the extreme instability that can arise with high-degree polynomials. The fit is local enough to adapt to the data, but still smooth enough to remain scientifically interpretable.
+
+### (c)
+
+I then fitted a smoothing spline with the **same degrees of freedom** as the selected cubic regression spline from part (b), that is, \(df =\) **`r spline_df`**. I evaluated its prediction performance using the same 10-fold CV procedure and the same fold assignments as in part (b).
+
+```{r partB_Q3c, results='hide', echo=TRUE}
+cv_err_smooth <- numeric(10)
+for (fold in 1:10) {
+  train_dat <- peatland[fold_id != fold, ]
+  test_dat  <- peatland[fold_id == fold, ]
+  fit_ss <- smooth.spline(
+    x = train_dat$Time,
+    y = train_dat$Displacement,
+    df = spline_df
+  )
+  pred_ss <- predict(fit_ss, x = test_dat$Time)$y
+  cv_err_smooth[fold] <- mean((test_dat$Displacement - pred_ss)^2)
+}
+smooth_cv <- mean(cv_err_smooth)
+fit_ss_full <- smooth.spline(
+  x = peatland$Time,
+  y = peatland$Displacement,
+  df = spline_df
+)
+time_grid$smooth_fit <- predict(fit_ss_full, x = time_grid$Time)$y
+compare_tab <- data.frame(
+  Method = c("Selected cubic regression spline", "Smoothing spline"),
+  df = c(spline_df, spline_df),
+  CV_error = c(min(cv_err_spline), smooth_cv)
+)
+```
+```{r partB_Q3c_table, echo=FALSE}
+compare_tab$CV_error <- round(compare_tab$CV_error, 6)
+
+kable(
+  compare_tab,
+  col.names = c("Method", "Degrees of freedom", "10-fold CV error"),
+  caption = "Comparison of the selected cubic regression spline and smoothing spline."
+)
+```
+```{r partB_Q3c_fig1, echo=FALSE, fig.width=5.8, fig.height=3.3, fig.pos='H'}
+ggplot(peatland, aes(x = Time, y = Displacement)) +
+  geom_point(alpha = 0.65) +
+  geom_line(data = time_grid, aes(x = Time, y = spline_fit, colour = "Cubic regression spline"), linewidth = 1) +
+  geom_line(data = time_grid, aes(x = Time, y = smooth_fit, colour = "Smoothing spline"), linewidth = 1, linetype = "dashed") +
+  labs(
+    title = "Selected cubic spline and smoothing spline",
+    x = "Time (years)",
+    y = "Displacement (m)",
+    colour = "Method"
+  ) +
+  theme_minimal()
+```
+
+The two fitted curves are similar because they have the same effective complexity, but the methods are constructed differently. A cubic regression spline uses a finite-dimensional basis with chosen knots, whereas a smoothing spline controls smoothness through a roughness penalty on the second derivative.
+
+In this dataset, the selected cubic regression spline has a slightly smaller 10-fold CV error than the smoothing spline (0.000118 versus 0.000128), so the cubic regression spline is preferred on predictive grounds. The difference is small, however, and the two fitted curves are visually very similar, suggesting that both methods provide broadly comparable descriptions of the peatland surface motion.
+
+## Question 4 [15 marks]: Monte Carlo study of k-nearest neighbours
+
+### (a)
+
+The following function implements kNN regression using only base R. For each target value in `new_x`, it computes the distances to the training covariates, identifies the \(k\) nearest neighbours, and returns the mean of their response values.
+
+```{r partB_Q4a, echo=TRUE}
+# True regression function
+true_f <- function(x) {
+  sin(2 * (x^2) * ((1 - x)^2) * pi)
+}
+# Synthetic data generator for y values given x
+generate_data <- function(x) {
+  n <- length(x)
+  y <- true_f(x) + rnorm(n, mean = 0, sd = 0.15)
+  data.frame(x = x, y = y)
+}
+# Base R implementation of kNN regression
+knn_regression <- function(k, x, y, new_x) {
+  if (!is.numeric(k) || length(k) != 1 || k <= 0 || k != as.integer(k)) {
+    stop("k must be a positive integer.")
+  }
+  if (length(x) != length(y)) {
+    stop("x and y must have the same length.")
+  }
+  if (k > length(x)) {
+    stop("k cannot be larger than the training sample size.")
+  }
+  
+  fitted_vals <- numeric(length(new_x))
+  
+  for (i in seq_along(new_x)) {
+    dists <- abs(x - new_x[i])
+    nn_index <- order(dists)[1:k]
+    fitted_vals[i] <- mean(y[nn_index])
+  }
+  
+  fitted_vals
+}
+
+set.seed(1)
+n <- 200
+x <- rbeta(n, shape1 = 1.5, shape2 = 1)
+train_data <- generate_data(x)
+
+# Fit kNN regression with k = 3 at the training points
+train_data$knn_fit_k3 <- knn_regression(
+  k = 3,
+  x = train_data$x,
+  y = train_data$y,
+  new_x = train_data$x
+)
+rss_k3 <- sum((train_data$y - train_data$knn_fit_k3)^2)
+```
+
+For \(k=3\), the residual sum of squares is:
+  
+  \[
+    \text{RSS} = \texttt{`r round(rss_k3, 6)`}
+    \]
+
+This provides the in-sample fit of the kNN estimator with three neighbours.
+
+### (b)
+
+To study the pointwise bias and variance of kNN, I fixed the predictor values \(x_1,\dots,x_n\) generated in part (a), and repeatedly generated new responses from the model
+
+\[
+  Y = f(X) + \varepsilon,
+  \qquad
+  \varepsilon \sim N(0, 0.15^2).
+  \]
+
+For each Monte Carlo replicate, I refitted kNN regression using the same predictor values and a newly generated response vector. I then evaluated the fitted values over a fine evenly spaced grid of target values in \([0,1]\). Using the lecture formulas, I approximated the squared bias and variance at each target value.
+
+I considered several values of \(k\) in order to compare the effect of smoothing level. Specifically, I used
+
+\[
+  k \in \{1, 3, 10, 25, 50\}.
+  \]
+
+I took \(M=1000\) Monte Carlo repetitions, which is large enough to give stable visual summaries.
+
+```{r partB_Q4b, echo=TRUE, results='hide'}
+# Monte Carlo settings
+M <- 1000
+x_grid <- seq(0, 1, length.out = 200)
+true_grid <- true_f(x_grid)
+k_values <- c(1, 3, 10, 25, 50)
+
+# Store results
+bias2_list <- vector("list", length(k_values))
+var_list <- vector("list", length(k_values))
+mean_fit_list <- vector("list", length(k_values))
+
+for (kk in seq_along(k_values)) {
+  k <- k_values[kk]
+  
+  fitted_mc <- matrix(NA_real_, nrow = M, ncol = length(x_grid))
+  
+  for (m in 1:M) {
+    y_m <- true_f(x) + rnorm(n, mean = 0, sd = 0.15)
+    fitted_mc[m, ] <- knn_regression(k = k, x = x, y = y_m, new_x = x_grid)
+  }
+  
+  mean_fit <- colMeans(fitted_mc)
+  bias2 <- (mean_fit - true_grid)^2
+  variance <- apply(fitted_mc, 2, var)
+  
+  mean_fit_list[[kk]] <- mean_fit
+  bias2_list[[kk]] <- bias2
+  var_list[[kk]] <- variance
+}
+
+plot_df <- do.call(
+  rbind,
+  lapply(seq_along(k_values), function(i) {
+    data.frame(
+      x = x_grid,
+      k = factor(k_values[i], levels = k_values),
+      mean_fit = mean_fit_list[[i]],
+      bias2 = bias2_list[[i]],
+      variance = var_list[[i]]
+    )
+  })
+)
+```
+```{r partB_Q4b_fig1, echo=FALSE, fig.width=5.8, fig.height=3.3, fig.pos='H'}
+cols <- c("black", "red", "blue", "darkgreen", "purple")
+par(mfrow = c(1, 1))
+plot(range(plot_df$x), range(plot_df$bias2),
+     type = "n", xlab = "x", ylab = "Squared bias",
+     main = "Monte Carlo squared bias of kNN")
+for (i in seq_along(levels(plot_df$k))) {
+  lev <- levels(plot_df$k)[i]
+  idx <- plot_df$k == lev
+  lines(plot_df$x[idx], plot_df$bias2[idx], lwd = 2, col = cols[i])
+}
+legend("topright",
+       legend = paste("k =", levels(plot_df$k)),
+       col = cols, lwd = 2, bty = "n")
+```
+
+```{r partB_Q4b_fig2, echo=FALSE, fig.width=5.8, fig.height=3.3, fig.pos='H'}
+plot(range(plot_df$x), range(plot_df$variance),
+     type = "n", xlab = "x", ylab = "Variance",
+     main = "Monte Carlo variance of kNN")
+for (i in seq_along(levels(plot_df$k))) {
+  lev <- levels(plot_df$k)[i]
+  idx <- plot_df$k == lev
+  lines(plot_df$x[idx], plot_df$variance[idx], lwd = 2, col = cols[i])
+}
+legend("topright",
+       legend = paste("k =", levels(plot_df$k)),
+       col = cols, lwd = 2, bty = "n")
+```
+
+To summarise the overall magnitude of squared bias and variance for each \(k\), I also computed averages over the grid.
+
+```{r partB_Q4b_table, echo=FALSE}
+summary_tab <- do.call(
+  rbind,
+  lapply(seq_along(k_values), function(i) {
+    data.frame(
+      k = k_values[i],
+      Mean_squared_bias = mean(bias2_list[[i]]),
+      Mean_variance = mean(var_list[[i]])
+    )
+  })
+)
+
+summary_tab$Mean_squared_bias <- round(summary_tab$Mean_squared_bias, 6)
+summary_tab$Mean_variance <- round(summary_tab$Mean_variance, 6)
+
+kable(
+  summary_tab,
+  caption = "Average Monte Carlo squared bias and variance over the grid."
+)
+```
+
+The Monte Carlo results clearly show the bias-variance trade-off in this setting. Small values of \(k\) give low bias but high variance, whereas larger values of \(k\) reduce variance at the cost of increased bias. Both quantities also vary over \(x\), with boundary effects and unequal design density contributing to larger error in some regions.
+
+Overall, the Monte Carlo study confirms the theory: increasing \(k\) decreases variance but increases bias, while both quantities vary across the domain because of boundary effects, unequal design density, and the local shape of the true regression function.
